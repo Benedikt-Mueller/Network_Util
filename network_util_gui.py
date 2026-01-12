@@ -1,0 +1,154 @@
+
+import sys
+import tkinter as tk
+from tkinter import messagebox, scrolledtext, filedialog
+import subprocess
+import sqlite3
+import os
+
+DB_FILE = "connection_log.db"
+
+class NetworkUtilGUI:
+    def __init__(self, master):
+        self.master = master
+        master.title("Network Util Tool")
+        master.geometry("500x400")
+
+        self.measure_proc = None
+
+        self.label = tk.Label(master, text="Was möchten Sie tun?", font=("Arial", 14))
+        self.label.pack(pady=10)
+
+        self.btn_measure = tk.Button(master, text="Messung starten", width=20, command=self.toggle_measure)
+        self.btn_measure.pack(pady=5)
+
+        self.btn_view = tk.Button(master, text="Letzte 10 Einträge anzeigen", width=25, command=self.show_db)
+        self.btn_view.pack(pady=5)
+
+
+        self.btn_export = tk.Button(master, text="Datenbank exportieren", width=20, command=self.export_db)
+        self.btn_export.pack(pady=5)
+
+        self.btn_stats = tk.Button(master, text="Statistiken & Export", width=20, command=self.open_stats)
+        self.btn_stats.pack(pady=5)
+
+        self.btn_graph = tk.Button(master, text="Graphische Übersicht", width=20, command=self.open_graph)
+        self.btn_graph.pack(pady=5)
+       
+    
+
+        self.text_area = scrolledtext.ScrolledText(master, width=60, height=15, font=("Consolas", 10))
+        self.text_area.pack(pady=10)
+        self.text_area.config(state=tk.DISABLED)
+
+        self.update_measure_button()
+    def open_stats(self):
+        try:
+            from db_stats_window import StatsWindow
+        except ImportError:
+            messagebox.showerror("Fehler", "db_stats_window.py nicht gefunden.")
+            return
+        StatsWindow(self.master)
+    def open_graph(self):
+            try:
+                from db_graph_window import GraphWindow
+            except ImportError:
+                messagebox.showerror("Fehler", "db_graph_window.py nicht gefunden.")
+                return
+            GraphWindow(self.master)
+    def toggle_measure(self):
+        if self.measure_proc and self.measure_proc.poll() is None:
+            # Stop measurement
+            self.measure_proc.terminate()
+            self.measure_proc = None
+            self.btn_measure.config(text="Messung starten")
+            messagebox.showinfo("Messung beendet", "Die Messung wurde gestoppt.")
+        else:
+            # Start measurement
+            self.measure_proc = subprocess.Popen([sys.executable, 'connection_tool.py'])
+            self.btn_measure.config(text="Messung beenden")
+            messagebox.showinfo("Messung gestartet", "Die Messung läuft im Hintergrund.")
+
+    def update_measure_button(self):
+        # Check if measurement is running
+        for proc in self._find_python_processes():
+            if 'connection_tool.py' in proc['cmdline']:
+                self.measure_proc = None  # Don't keep a stale Popen
+                self.btn_measure.config(text="Messung beenden")
+                return
+        self.btn_measure.config(text="Messung starten")
+
+    def _find_python_processes(self):
+        # Cross-platform process check for running measurement
+        import psutil
+        procs = []
+        for p in psutil.process_iter(['pid', 'name', 'cmdline']):
+            try:
+                if p.info['name'] and 'python' in p.info['name'].lower():
+                    procs.append(p.info)
+            except Exception:
+                continue
+        return procs
+
+    def show_db(self):
+        self.text_area.config(state=tk.NORMAL)
+        self.text_area.delete(1.0, tk.END)
+        if not os.path.exists(DB_FILE):
+            self.text_area.insert(tk.END, "Keine Datenbank gefunden.")
+        else:
+            conn = sqlite3.connect(DB_FILE)
+            c = conn.cursor()
+            c.execute("SELECT * FROM measurements ORDER BY timestamp DESC LIMIT 10")
+            rows = c.fetchall()
+            conn.close()
+            if not rows:
+                self.text_area.insert(tk.END, "Keine Daten gefunden.")
+            else:
+                header = f"{'Timestamp':<25} {'Target':<12} {'Latency(ms)':<12} {'Jitter(ms)':<12} {'Loss(%)':<8}\n"
+                self.text_area.insert(tk.END, header)
+                self.text_area.insert(tk.END, "-"*75 + "\n")
+                for row in rows:
+                    line = f"{row[0]:<25} {row[1]:<12} {row[2]:<12.2f} {row[3]:<12.2f} {row[4]:<8.2f}\n"
+                    self.text_area.insert(tk.END, line)
+        self.text_area.config(state=tk.DISABLED)
+
+    def export_db(self):
+        if not os.path.exists(DB_FILE):
+            messagebox.showerror("Fehler", "Keine Datenbank gefunden.")
+            return
+        # Choose directory for export
+        dir_path = filedialog.askdirectory(title="Wähle Export-Ordner")
+        if not dir_path:
+            return
+        conn = sqlite3.connect(DB_FILE)
+        c = conn.cursor()
+        c.execute("SELECT * FROM measurements")
+        rows = c.fetchall()
+        conn.close()
+        if not rows:
+            messagebox.showinfo("Export", "Keine Daten zum Exportieren.")
+            return
+        # Group by day
+        from collections import defaultdict
+        import csv
+        grouped = defaultdict(list)
+        for row in rows:
+            date = row[0][:10]  # YYYY-MM-DD
+            grouped[date].append(row)
+        for date, data in grouped.items():
+            file_path = os.path.join(dir_path, f"db_dump_{date}.csv")
+            with open(file_path, 'w', newline='', encoding='utf-8') as f:
+                writer = csv.writer(f)
+                writer.writerow(["timestamp", "target", "latency_ms", "jitter_ms", "packet_loss"])
+                writer.writerows(data)
+        messagebox.showinfo("Export", f"Export abgeschlossen: {len(grouped)} Datei(en) im Ordner {dir_path}")
+
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = NetworkUtilGUI(root)
+    def on_close():
+        root.destroy()
+        sys.exit(0)
+    root.protocol("WM_DELETE_WINDOW", on_close)
+    root.mainloop()
