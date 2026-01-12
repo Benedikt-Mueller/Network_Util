@@ -2,11 +2,17 @@
 import sys
 import tkinter as tk
 from tkinter import messagebox, scrolledtext, filedialog
-import subprocess
+import threading
 import sqlite3
 import os
 
-DB_FILE = "connection_log.db"
+# Always use the directory of the main script/exe for the database
+if getattr(sys, 'frozen', False):
+    # Running as PyInstaller exe
+    APP_DIR = os.path.dirname(sys.executable)
+else:
+    APP_DIR = os.path.dirname(os.path.abspath(__file__))
+DB_FILE = os.path.join(APP_DIR, "connection_log.db")
 
 class NetworkUtilGUI:
     def __init__(self, master):
@@ -14,7 +20,8 @@ class NetworkUtilGUI:
         master.title("Network Util Tool")
         master.geometry("500x400")
 
-        self.measure_proc = None
+        self.measure_thread = None
+        self.measure_stop_event = None
 
         self.label = tk.Label(master, text="Was möchten Sie tun?", font=("Arial", 14))
         self.label.pack(pady=10)
@@ -57,38 +64,43 @@ class NetworkUtilGUI:
                 return
             GraphWindow(self.master)
     def toggle_measure(self):
-        if self.measure_proc and self.measure_proc.poll() is None:
+        if self.measure_thread and self.measure_thread.is_alive():
             # Stop measurement
-            self.measure_proc.terminate()
-            self.measure_proc = None
+            if self.measure_stop_event:
+                self.measure_stop_event.set()
+            self.measure_thread.join(timeout=5)
+            self.measure_thread = None
+            self.measure_stop_event = None
             self.btn_measure.config(text="Messung starten")
             messagebox.showinfo("Messung beendet", "Die Messung wurde gestoppt.")
         else:
-            # Start measurement
-            self.measure_proc = subprocess.Popen([sys.executable, 'connection_tool.py'])
+            try:
+                from connection_tool import ConnectionTool
+            except ImportError:
+                messagebox.showerror("Fehler", "connection_tool.py nicht gefunden oder fehlerhaft.")
+                return
+            self.measure_stop_event = threading.Event()
+            db_file = DB_FILE
+            def run_measure():
+                try:
+                    ConnectionTool(db_file=db_file).run(stop_event=self.measure_stop_event)
+                except Exception as e:
+                    self.text_area.config(state=tk.NORMAL)
+                    self.text_area.insert(tk.END, f"Fehler bei der Messung: {e}\n")
+                    self.text_area.config(state=tk.DISABLED)
+            self.measure_thread = threading.Thread(target=run_measure, daemon=True)
+            self.measure_thread.start()
             self.btn_measure.config(text="Messung beenden")
             messagebox.showinfo("Messung gestartet", "Die Messung läuft im Hintergrund.")
 
     def update_measure_button(self):
-        # Check if measurement is running
-        for proc in self._find_python_processes():
-            if 'connection_tool.py' in proc['cmdline']:
-                self.measure_proc = None  # Don't keep a stale Popen
-                self.btn_measure.config(text="Messung beenden")
-                return
-        self.btn_measure.config(text="Messung starten")
+        # Prüfe, ob Messungsthread läuft
+        if self.measure_thread and self.measure_thread.is_alive():
+            self.btn_measure.config(text="Messung beenden")
+        else:
+            self.btn_measure.config(text="Messung starten")
 
-    def _find_python_processes(self):
-        # Cross-platform process check for running measurement
-        import psutil
-        procs = []
-        for p in psutil.process_iter(['pid', 'name', 'cmdline']):
-            try:
-                if p.info['name'] and 'python' in p.info['name'].lower():
-                    procs.append(p.info)
-            except Exception:
-                continue
-        return procs
+    # _find_python_processes entfällt, da keine Subprozesse mehr genutzt werden
 
     def show_db(self):
         self.text_area.config(state=tk.NORMAL)

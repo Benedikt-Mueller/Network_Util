@@ -7,15 +7,17 @@ import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 import matplotlib.dates as mdates
 
-DB_FILE = "connection_log.db"
+
+
 
 class GraphWindow(tk.Toplevel):
-    def __init__(self, master=None):
+    def __init__(self, master=None, db_file=None):
         super().__init__(master)
         self.title("Graphische Übersicht")
         self.geometry("900x600")
         self.selected_day = tk.StringVar()
         self.selected_hour = tk.StringVar()
+        self.db_file = db_file or "connection_log.db"
         self.init_ui()
         self.load_days()
 
@@ -37,9 +39,9 @@ class GraphWindow(tk.Toplevel):
         self.canvas.get_tk_widget().pack(fill=tk.BOTH, expand=True)
 
     def load_days(self):
-        if not os.path.exists(DB_FILE):
+        if not os.path.exists(self.db_file):
             return
-        conn = sqlite3.connect(DB_FILE)
+        conn = sqlite3.connect(self.db_file)
         c = conn.cursor()
         c.execute("SELECT DISTINCT substr(timestamp,1,10) FROM measurements ORDER BY 1 DESC")
         days = [row[0] for row in c.fetchall()]
@@ -55,7 +57,7 @@ class GraphWindow(tk.Toplevel):
             self.hour_menu['values'] = []
             self.selected_hour.set('')
             return
-        conn = sqlite3.connect(DB_FILE)
+        conn = sqlite3.connect(self.db_file)
         c = conn.cursor()
         c.execute("SELECT DISTINCT substr(timestamp,12,2) FROM measurements WHERE substr(timestamp,1,10)=? ORDER BY 1", (day,))
         hours = [row[0] for row in c.fetchall()]
@@ -65,10 +67,10 @@ class GraphWindow(tk.Toplevel):
         self.update_graph()
 
     def load_targets(self, day, hour=None):
-        if not os.path.exists(DB_FILE):
+        if not os.path.exists(self.db_file):
             messagebox.showerror("Fehler", "Keine Datenbank gefunden.")
             return []
-        conn = sqlite3.connect(DB_FILE)
+        conn = sqlite3.connect(self.db_file)
         c = conn.cursor()
         if hour:
             c.execute("SELECT DISTINCT target FROM measurements WHERE substr(timestamp,1,10)=? AND substr(timestamp,12,2)=?", (day, hour))
@@ -79,7 +81,7 @@ class GraphWindow(tk.Toplevel):
         return targets
 
     def update_graph(self):
-        if not os.path.exists(DB_FILE):
+        if not os.path.exists(self.db_file):
             return
         day = self.selected_day.get()
         hour = self.selected_hour.get()
@@ -88,7 +90,7 @@ class GraphWindow(tk.Toplevel):
             self.ax.set_title("Bitte wähle einen Tag aus.")
             self.canvas.draw()
             return
-        conn = sqlite3.connect(DB_FILE)
+        conn = sqlite3.connect(self.db_file)
         c = conn.cursor()
         colors = {'router':'tab:blue', 'cloudflare':'tab:orange', 'google':'tab:green'}
         self.ax.clear()
@@ -134,7 +136,9 @@ class GraphWindow(tk.Toplevel):
         conn.close()
 
 if __name__ == "__main__":
+    import sys
+    db_file = sys.argv[1] if len(sys.argv) > 1 else "connection_log.db"
     root = tk.Tk()
     root.withdraw()
-    GraphWindow(root)
+    GraphWindow(root, db_file=db_file)
     root.mainloop()

@@ -1,2 +1,5 @@
 connection_log.db
 __pycache__
+*.spec
+build
+dist

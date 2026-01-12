@@ -1,3 +1,4 @@
+
 import csv
 import sys
 import time
@@ -7,7 +8,17 @@ import datetime
 from pythonping import ping
 import psutil
 import subprocess
-DB_FILE = "connection_log.db"
+import os
+
+
+# Bestimme das App-Verzeichnis wie in network_util_gui.py
+if getattr(sys, 'frozen', False):
+    # Running as PyInstaller exe
+    APP_DIR = os.path.dirname(sys.executable)
+else:
+    APP_DIR = os.path.dirname(os.path.abspath(__file__))
+DB_FILE = os.path.join(APP_DIR, "connection_log.db")
+
 INTERVAL = 10          # seconds between measurements
 PING_COUNT = 10        # pings per target
 
@@ -53,6 +64,9 @@ class DatabaseViewer:
 
 
 class ConnectionTool:
+    def __init__(self, db_file=DB_FILE):
+        self.db_file = db_file
+
     def get_default_gateway(self):
         result = subprocess.check_output("ipconfig", shell=True).decode(errors="ignore")
         gateway_labels = ["Default Gateway", "Standardgateway"]
@@ -84,7 +98,7 @@ class ConnectionTool:
 
 
     def init_db(self):
-        conn = sqlite3.connect(DB_FILE)
+        conn = sqlite3.connect(self.db_file)
         c = conn.cursor()
         # Store timestamp as ISO 8601 string (TEXT)
         c.execute("""
@@ -103,7 +117,7 @@ class ConnectionTool:
         # Ensure timestamp is stored as ISO string
         if hasattr(ts, 'isoformat'):
             ts = ts.isoformat()
-        conn = sqlite3.connect(DB_FILE)
+        conn = sqlite3.connect(self.db_file)
         c = conn.cursor()
         c.execute(
             "INSERT INTO measurements VALUES (?,?,?,?,?)",
@@ -116,7 +130,7 @@ class ConnectionTool:
     # Main Loop
     # -----------------------------
 
-    def run(self):
+    def run(self, stop_event=None):
         TARGETS["router"] = self.get_default_gateway()
         if not TARGETS["router"]:
             raise RuntimeError("Could not determine router IP")
@@ -128,16 +142,25 @@ class ConnectionTool:
         self.init_db()
 
         while True:
+            if stop_event is not None and stop_event.is_set():
+                print("Messung gestoppt.")
+                break
             ts = datetime.datetime.now(datetime.UTC)
 
             for name, target in TARGETS.items():
                 latency, jitter, loss = self.measure_target(target)
                 self.insert_row(ts, name, latency, jitter, loss)
 
-            time.sleep(INTERVAL)
+            # Wartezeit ggf. vorzeitig abbrechbar machen
+            if stop_event is not None:
+                for _ in range(INTERVAL):
+                    if stop_event.is_set():
+                        break
+                    time.sleep(1)
+            else:
+                time.sleep(INTERVAL)
 
 if __name__ == "__main__":
-    
     if len(sys.argv) > 1:
         if sys.argv[1] == "view":
             DatabaseViewer().display()

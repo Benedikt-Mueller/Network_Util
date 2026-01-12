@@ -18,6 +18,14 @@ Network Util ist ein Python-basiertes Tool zur Überwachung und Analyse von Netz
    - Graphische Übersicht (pro Tag/Stunde)
    - Datenbank-Export (CSV pro Tag)
 
+## Standalone-Programm erstellen
+Standardmäßig kommt Network-Util nur als Python-Projekt. Solltest du jedoch eine Standalone-Version `(.exe)` benötigen, kann dieser mittels pyinstaller erstellt werden.
+1. Virtuelle Python-Umgebung erstellen, falls nicht bereits geschehen
+2. Umgebung aktivieren
+3. PyInstaller installieren: `pip install pyinstaller`
+4. `.exe` erzeugen: pyinstaller --noconfirm --onefile --windowed network_util_gui.py
+5. Fertig. Die `.exe` liegt nun in `dist\network_util_gui.exe`
+
 ## Voraussetzungen
 - Python 3.8+
 - Benötigte Pakete: `tkinter`, `matplotlib`, `psutil`, `pythonping`
